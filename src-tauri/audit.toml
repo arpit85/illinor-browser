@@ -1,0 +1,15 @@
+# cargo audit configuration
+#
+# Ignored advisories (reviewed; re-check on every Arti upgrade):
+#
+# Both are transitive dependencies of arti-client 0.49 (the latest Arti
+# release). There is no upgrade path until Arti updates its crypto
+# dependencies. The affected code paths are TLS/certificate operations of
+# the embedded Tor client; no user key material is held by these crates.
+# Impact is limited to theoretical timing sidechannels against a local
+# client process.
+[advisories]
+ignore = [
+  "RUSTSEC-2023-0071", # rsa: Marvin attack timing sidechannel (needs rsa >= 0.10, pinned 0.9 by tor-* crates)
+  "RUSTSEC-2026-0387", # crypto-bigint: timing variability (needs >= 0.7.6, pinned 0.5.5 by tor-* crates)
+]

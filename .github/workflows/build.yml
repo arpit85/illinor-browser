@@ -35,7 +35,10 @@ jobs:
           workspaces: src-tauri
 
       - name: Install tauri-cli
-        uses: taiki-e/install-action@cargo-tauri
+        uses: taiki-e/install-action@cargo-binstall
+
+      - name: binstall tauri-cli
+        run: cargo binstall tauri-cli --no-confirm --locked
 
       - name: Install Linux system dependencies
         if: matrix.platform == 'linux'

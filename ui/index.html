@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Illinor Browser</title>
+  <link rel="stylesheet" href="styles.css?v=2">
+</head>
+<body class="chrome">
+  <div id="chrome">
+    <div id="tabs-bar">
+      <div id="tabs"></div>
+      <button id="new-tab" class="icon-btn" title="New tab (Ctrl/Cmd+T)">+</button>
+    </div>
+    <div id="nav-bar">
+      <button id="back" class="icon-btn" title="Back">&#8249;</button>
+      <button id="fwd" class="icon-btn" title="Forward">&#8250;</button>
+      <button id="reload" class="icon-btn" title="Reload">&#8635;</button>
+      <span id="https-pill" title="HTTPS-only mode: insecure connections are upgraded or blocked">HTTPS</span>
+      <input id="url" type="text" placeholder="Search the web or enter an address"
+             spellcheck="false" autocomplete="off" autocapitalize="off">
+      <button id="bookmark-btn" class="icon-btn" title="Bookmark this page (Ctrl/Cmd+D)">&#9734;</button>
+      <button id="downloads-btn" class="icon-btn" title="Downloads (illinor://downloads)">&#8681;<span id="dl-badge" class="hidden"></span></button>
+      <button id="tor" class="pill-btn" title="Toggle Tor tunneling">Tor: Off</button>
+      <button id="settings-btn" class="icon-btn" title="Settings (illinor://settings)">&#9881;</button>
+    </div>
+    <div id="toast" class="hidden"></div>
+  </div>
+  <!-- Sandboxed plugin host iframes live here; they are never visible. -->
+  <div id="plugin-hosts" aria-hidden="true"></div>
+  <script src="main.js"></script>
+</body>
+</html>

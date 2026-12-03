@@ -1,0 +1,13 @@
+{
+  "id": "example-badge",
+  "name": "Example Badge",
+  "version": "1.0.0",
+  "description": "Adds a small badge to example.com pages. Demonstrates content scripts with WebExtension-style matches patterns.",
+  "permissions": ["content.script"],
+  "content_scripts": [
+    {
+      "matches": ["https://example.com/*"],
+      "js": "content.js"
+    }
+  ]
+}

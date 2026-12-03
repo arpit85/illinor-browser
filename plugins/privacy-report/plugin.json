@@ -1,0 +1,8 @@
+{
+  "id": "privacy-report",
+  "name": "Privacy Report",
+  "version": "1.0.0",
+  "description": "Counts how many insecure connections the HTTPS guard upgraded or blocked, and notifies you every 10. Demonstrates events, storage and notifications.",
+  "permissions": ["storage", "notifications"],
+  "main": "main.js"
+}

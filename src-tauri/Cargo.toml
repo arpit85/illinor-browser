@@ -1,0 +1,48 @@
+[package]
+name = "illinor-browser"
+version = "0.2.0"
+description = "Illinor Browser — HTTPS-only, Tor-capable secure web browser"
+edition = "2021"
+rust-version = "1.80"
+
+[lib]
+name = "illinor_browser_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["unstable", "macos-proxy"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"
+anyhow = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+ureq = "3"
+tauri-plugin-updater = "2"
+arti-client = { version = "0.49", default-features = false, features = ["rustls", "tokio", "static-sqlite"] }
+# Arti uses rustls without selecting a crypto provider; pick ring explicitly.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = "0.3.2"
+objc2-web-kit = { version = "0.3.2", features = ["WKContentRuleList", "WKContentRuleListStore", "block2"] }
+block2 = "0.6"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+webview2-com = "0.39"
+windows-core = "0.62"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+glib = "0.22"
+gio = "0.22"
+webkit2gtk = { version = "3", features = ["v2_40"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"

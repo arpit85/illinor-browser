@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- Hardened-runtime entitlements for Illinor Browser.
+         WKWebView runs web content in Apple's own signed processes, so the
+         host app needs no JIT or library-validation exceptions. Keep this
+         file minimal on purpose. -->
+</dict>
+</plist>

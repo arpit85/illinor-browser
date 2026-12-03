@@ -1,0 +1,14 @@
+/* Dark Mode Lite — injected into every page while this plugin is enabled. */
+html {
+  background: #101014 !important;
+  filter: invert(0.93) hue-rotate(180deg) !important;
+}
+
+/* Re-invert media so images and videos look normal. */
+img,
+video,
+picture,
+canvas,
+[style*="background-image"] {
+  filter: invert(1) hue-rotate(180deg) !important;
+}

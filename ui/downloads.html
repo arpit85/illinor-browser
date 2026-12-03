@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Downloads — Illinor</title>
+  <link rel="stylesheet" href="styles.css?v=2">
+  <style>
+    .dl-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+    .dl-row:last-child { border-bottom: none; }
+    .dl-row .grow { flex: 1; min-width: 0; }
+    .dl-row .name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .dl-row .meta { color: var(--text-dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .status { font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 999px; flex: none; }
+    .status.done { color: #7ee2a8; border: 1px solid #2c5b40; }
+    .status.in-progress { color: var(--accent); border: 1px solid var(--accent); }
+    .status.failed { color: var(--danger); border: 1px solid var(--danger); }
+    .empty { color: var(--text-dim); text-align: center; margin-top: 40px; }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <h1>Downloads</h1>
+    <p class="sub">Files are saved to your system Downloads folder.</p>
+    <div class="section">
+      <div id="downloads"></div>
+    </div>
+    <div style="display:flex; justify-content:flex-end;">
+      <button class="small danger" id="clear">Clear list</button>
+    </div>
+  </div>
+  <script src="downloads.js"></script>
+</body>
+</html>

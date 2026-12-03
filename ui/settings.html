@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Settings — Illinor</title>
+  <link rel="stylesheet" href="styles.css?v=2">
+</head>
+<body>
+  <div class="page">
+    <h1>Settings</h1>
+    <p class="sub">Illinor Browser &middot; <span id="version"></span></p>
+
+    <div class="section">
+      <h2>Search</h2>
+      <p class="hint">Choose the default engine used when you type something that is not a URL.</p>
+      <div id="engines"></div>
+      <div class="add-form">
+        <input id="engine-name" type="text" placeholder="Name" style="width: 160px">
+        <input id="engine-template" type="text" placeholder="URL template, e.g. https://example.com/search?q=%s" style="flex:1; min-width: 280px">
+        <button class="primary" id="engine-add">Add engine</button>
+      </div>
+      <div class="msg" id="search-msg"></div>
+    </div>
+
+    <div class="section">
+      <h2>Tor tunneling</h2>
+      <p class="hint">
+        Routes all tab traffic through the Tor network using an embedded Arti client
+        (pure-Rust Tor). Toggling reloads all tabs. This anonymizes your browsing —
+        it is not a system-wide VPN; other apps are unaffected.
+      </p>
+      <div class="engine-row">
+        <div class="grow">
+          <div>Tor tunnel</div>
+          <code id="tor-detail">off</code>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="tor-toggle">
+          <span class="track tor"></span>
+        </label>
+      </div>
+      <div class="msg" id="tor-msg"></div>
+    </div>
+
+    <div class="section">
+      <h2>Site permissions</h2>
+      <p class="hint">
+        Camera, microphone, geolocation and similar capabilities are denied by
+        default. Requests appear here for you to allow or deny per site.
+      </p>
+      <div id="perm-pending"></div>
+      <div id="perm-rules"></div>
+      <div class="msg" id="perm-msg"></div>
+    </div>
+
+    <div class="section">
+      <h2>Plugins</h2>
+      <p class="hint">
+        Plugins are sandboxed JavaScript modules with explicit permissions.
+        Drop a plugin folder into <code class="path" id="plugins-path">…</code>
+        and it appears here after restart.
+      </p>
+      <div id="plugins"></div>
+      <div class="msg" id="plugins-msg"></div>
+    </div>
+
+    <div class="section">
+      <h2>Security &amp; privacy</h2>
+      <p class="hint">Offline protection — checks run locally, nothing about your browsing is uploaded.</p>
+      <div class="engine-row">
+        <div class="grow">
+          <div>Phishing &amp; malware protection</div>
+          <code id="blocklist-status">…</code>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="phishing-toggle">
+          <span class="track"></span>
+        </label>
+      </div>
+      <div class="engine-row">
+        <div class="grow">
+          <div>Blocklist</div>
+          <code id="blocklist-detail">…</code>
+        </div>
+        <button class="small" id="blocklist-update">Update now</button>
+      </div>
+      <div class="engine-row">
+        <div class="grow">
+          <div>Tracker blocking</div>
+          <code>block known tracker domains (macOS); extend via trackerblock-custom.txt</code>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="tracker-toggle">
+          <span class="track"></span>
+        </label>
+      </div>
+      <div class="engine-row">
+        <div class="grow">
+          <div>Browsing history</div>
+          <code>record visited pages locally (off by default; private tabs are never recorded)</code>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="history-toggle">
+          <span class="track"></span>
+        </label>
+      </div>
+      <div class="engine-row">
+        <div class="grow">
+          <div>Restore previous session on startup</div>
+          <code>reopen the tabs that were open when you quit (private tabs are never saved)</code>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="restore-toggle">
+          <span class="track"></span>
+        </label>
+      </div>
+      <div class="msg" id="security-msg"></div>
+    </div>
+
+    <div class="section">
+      <h2>Security policy</h2>
+      <p class="hint">
+        HTTPS-only is always on and cannot be disabled: plain-HTTP addresses are
+        automatically upgraded to HTTPS, and non-web schemes are blocked. The only
+        exception is <code class="path">.onion</code> services while Tor is active
+        (end-to-end encrypted by the Tor protocol).
+      </p>
+      <div class="engine-row">
+        <div class="grow">
+          <div>Browsing data</div>
+          <code>cookies, cache, storage, service workers</code>
+        </div>
+        <button class="small danger" id="clear-data">Clear browsing data</button>
+      </div>
+      <div class="msg" id="data-msg"></div>
+    </div>
+  </div>
+  <script src="settings.js"></script>
+</body>
+</html>

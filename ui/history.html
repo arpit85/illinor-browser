@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>History — Illinor</title>
+  <link rel="stylesheet" href="styles.css?v=2">
+  <style>
+    .h-row { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+    .h-row:last-child { border-bottom: none; }
+    .h-row .time { flex: none; width: 150px; color: var(--text-dim); font-size: 11px; }
+    .h-row .grow { flex: 1; min-width: 0; cursor: pointer; }
+    .h-row .title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .h-row .url { color: var(--text-dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .empty { color: var(--text-dim); text-align: center; margin-top: 40px; }
+    .filter { width: 100%; height: 34px; padding: 0 12px; margin-bottom: 14px;
+      border-radius: 999px; border: 1px solid var(--border);
+      background: var(--bar-2); color: var(--text); outline: none; }
+    .filter:focus { border-color: var(--accent); }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <h1>History</h1>
+    <p class="sub" id="hint">Stored locally on this device only. Private tabs are never recorded.</p>
+    <input class="filter" id="filter" type="text" placeholder="Filter history…">
+    <div class="section">
+      <div id="entries"></div>
+    </div>
+    <div style="display:flex; justify-content:flex-end;">
+      <button class="small danger" id="clear">Clear history</button>
+    </div>
+  </div>
+  <script src="history.js"></script>
+</body>
+</html>

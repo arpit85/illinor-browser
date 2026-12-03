@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Bookmarks — Illinor</title>
+  <link rel="stylesheet" href="styles.css?v=2">
+  <style>
+    .bm-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+    .bm-row:last-child { border-bottom: none; }
+    .bm-row .grow { flex: 1; min-width: 0; }
+    .bm-row .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .bm-row .url { color: var(--text-dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .empty { color: var(--text-dim); text-align: center; margin-top: 40px; }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <h1>Bookmarks</h1>
+    <p class="sub">Star a page from the address bar or press Ctrl/Cmd+D.</p>
+    <div class="section">
+      <div id="bookmarks"></div>
+    </div>
+  </div>
+  <script src="bookmarks.js"></script>
+</body>
+</html>

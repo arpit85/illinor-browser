@@ -1,0 +1,8 @@
+{
+  "id": "dark-mode-lite",
+  "name": "Dark Mode Lite",
+  "version": "1.0.0",
+  "description": "Applies a gentle dark filter to every page you visit. Demonstrates declarative content CSS (no code runs in the page).",
+  "permissions": ["content.css"],
+  "content_css": "content.css"
+}

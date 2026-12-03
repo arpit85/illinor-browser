@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Blocked — Illinor</title>
+  <link rel="stylesheet" href="styles.css?v=2">
+  <style>
+    .page { text-align: center; }
+    .shield { font-size: 54px; margin-bottom: 12px; }
+    .blocked-url {
+      display: inline-block; margin: 14px 0 6px; padding: 8px 16px;
+      background: var(--bar-2); border: 1px solid var(--danger);
+      border-radius: 8px; color: var(--danger); font-size: 14px;
+      word-break: break-all; max-width: 90%;
+    }
+    .reason { color: var(--text-dim); margin-bottom: 28px; }
+    .actions { display: flex; gap: 12px; justify-content: center; }
+    .actions .primary { height: 38px; padding: 0 24px; border-radius: 999px; }
+    .actions .link {
+      background: none; border: none; color: var(--text-dim);
+      text-decoration: underline; cursor: pointer; font-size: 13px;
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <div class="shield">&#128737;</div>
+    <h1>Deceptive site blocked</h1>
+    <p class="sub">Illinor stopped this page from loading to protect you.</p>
+    <div><span class="blocked-url" id="url">…</span></div>
+    <p class="reason" id="reason"></p>
+    <div class="actions">
+      <button class="primary" id="back">Back to safety</button>
+      <button class="link" id="bypass">Continue anyway (not recommended)</button>
+    </div>
+  </div>
+  <script src="blocked.js"></script>
+</body>
+</html>

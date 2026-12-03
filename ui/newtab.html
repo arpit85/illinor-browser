@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>New Tab — Illinor</title>
+  <link rel="stylesheet" href="styles.css?v=2">
+</head>
+<body>
+  <div class="page">
+    <h1>Illinor</h1>
+    <p class="sub">HTTPS-only &middot; Tor-ready &middot; Plugin-powered &middot; No telemetry</p>
+
+    <form class="big-search" id="search-form">
+      <input id="search-input" type="text" placeholder="Search or enter an address"
+             autofocus spellcheck="false" autocomplete="off">
+      <button type="submit">Go</button>
+    </form>
+
+    <div class="quick-links">
+      <button id="open-settings" type="button">Settings</button>
+      <button id="open-bookmarks" type="button">Bookmarks</button>
+      <button id="open-history" type="button">History</button>
+      <button id="toggle-tor" type="button">Tor: …</button>
+    </div>
+
+    <p class="status-line">
+      Every connection is forced to <b>HTTPS</b>. Type <b>illinor://settings</b> in the
+      address bar to choose your search engine, manage plugins, or configure Tor.
+    </p>
+    <p class="status-line" id="tor-line">Tor tunnel: <b id="tor-state">unknown</b></p>
+  </div>
+  <script src="newtab.js"></script></body>
+</html>

@@ -1,0 +1,41 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Illinor Browser",
+  "version": "0.2.0",
+  "identifier": "com.illinor.browser",
+  "build": {
+    "frontendDist": "../ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; frame-src 'self' blob: data:; form-action 'none'; base-uri 'none'"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "RWQqltQpMYkZVr0D6dk/tUcTi4gOF4PsEdgOE6hBtvXp+zVi0hfFTECx",
+      "endpoints": [
+        "https://github.com/arpit85/illinor-browser/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": ["icons/icon.png"],
+    "category": "Network",
+    "shortDescription": "HTTPS-only, Tor-capable secure web browser",
+    "longDescription": "Illinor Browser is a security-focused desktop web browser written in Rust. It enforces HTTPS-only connections, tunnels traffic through the Tor network on demand, blocks trackers and phishing domains, and supports sandboxed plugins.",
+    "copyright": "© 2026 Illinor contributors",
+    "macOS": {
+      "minimumSystemVersion": "14.0",
+      "entitlements": "entitlements.plist",
+      "frameworks": []
+    }
+  }
+}

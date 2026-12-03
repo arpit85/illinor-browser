@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Permissions for the browser chrome UI and internal pages (newtab/settings). Remote web content receives no IPC permissions because no `remote` origins are declared.",
+  "webviews": ["chrome", "tab-*"],
+  "permissions": ["core:default", "updater:default"]
+}

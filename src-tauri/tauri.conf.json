@@ -28,7 +28,7 @@
     "active": true,
     "targets": "all",
     "icon": ["icons/icon.png"],
-    "category": "Network",
+    "category": "Utility",
     "shortDescription": "HTTPS-only, Tor-capable secure web browser",
     "longDescription": "Illinor Browser is a security-focused desktop web browser written in Rust. It enforces HTTPS-only connections, tunnels traffic through the Tor network on demand, blocks trackers and phishing domains, and supports sandboxed plugins.",
     "copyright": "© 2026 Illinor contributors",

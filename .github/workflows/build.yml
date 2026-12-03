@@ -1,0 +1,162 @@
+name: Build
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-14, platform: macos }
+          - { os: windows-latest, platform: windows }
+          - { os: ubuntu-24.04, platform: linux }
+    runs-on: ${{ matrix.os }}
+    env:
+      # Secret presence gates (secrets can't be used in `if:` directly).
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install tauri-cli
+        uses: taiki-e/install-action@cargo-tauri
+
+      - name: Install Linux system dependencies
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev \
+            libglib2.0-dev libsoup-3.0-dev librsvg2-dev patchelf
+
+      # ---------------- macOS: sign + notarize ----------------
+      - name: Build app (macOS, signed & notarized)
+        if: matrix.platform == 'macos'
+        working-directory: src-tauri
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: cargo tauri build
+
+      # ---------------- Windows: build -> sign exe -> bundle -> sign installer
+      - name: Compile app (Windows)
+        if: matrix.platform == 'windows'
+        working-directory: src-tauri
+        run: cargo tauri build --no-bundle
+
+      - name: Sign app binary (Azure Trusted Signing)
+        if: matrix.platform == 'windows' && env.AZURE_CLIENT_ID != ''
+        uses: Azure/trusted-signing-action@v0
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ vars.AZURE_TRUSTED_SIGNING_ENDPOINT || 'https://eus.codesigning.azure.net' }}
+          trusted-signing-account-name: ${{ vars.AZURE_TRUSTED_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_CERTIFICATE_PROFILE }}
+          files-folder: src-tauri/target/release
+          files-folder-filter: "illinor-browser.exe"
+          files-folder-recurse: false
+
+      - name: Bundle installer (Windows)
+        if: matrix.platform == 'windows'
+        working-directory: src-tauri
+        run: cargo tauri bundle
+
+      - name: Sign installer (Azure Trusted Signing)
+        if: matrix.platform == 'windows' && env.AZURE_CLIENT_ID != ''
+        uses: Azure/trusted-signing-action@v0
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ vars.AZURE_TRUSTED_SIGNING_ENDPOINT || 'https://eus.codesigning.azure.net' }}
+          trusted-signing-account-name: ${{ vars.AZURE_TRUSTED_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_CERTIFICATE_PROFILE }}
+          files-folder: src-tauri/target/release/bundle/nsis
+          files-folder-filter: "*.exe"
+          files-folder-recurse: false
+
+      # ---------------- Linux ----------------
+      - name: Build app (Linux)
+        if: matrix.platform == 'linux'
+        working-directory: src-tauri
+        run: cargo tauri build
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: illinor-${{ matrix.platform }}
+          if-no-files-found: ignore
+          path: |
+            src-tauri/target/release/bundle/**/*.dmg
+            src-tauri/target/release/bundle/**/*.app.tar.gz
+            src-tauri/target/release/bundle/**/*.exe
+            src-tauri/target/release/bundle/**/*.msi
+            src-tauri/target/release/bundle/**/*.zip
+            src-tauri/target/release/bundle/**/*.deb
+            src-tauri/target/release/bundle/**/*.AppImage
+            src-tauri/target/release/bundle/**/*.sig
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: illinor-*
+          path: dist
+
+      - name: Generate updater manifest (latest.json)
+        working-directory: dist
+        env:
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          sig_for() { find . -name "$1" -exec cat {} \; -quit; }
+          mac_zip=$(find . -name "*.app.tar.gz" ! -name "*.sig" | head -1 || true)
+          win_zip=$(find . -name "*.nsis.zip" ! -name "*.sig" | head -1 || true)
+          lin_zip=$(find . -name "*.AppImage.tar.gz" ! -name "*.sig" | head -1 || true)
+          entry() {
+            if [ -n "$2" ]; then
+              printf '"%s": { "signature": "%s", "url": "https://github.com/%s/releases/download/%s/%s" }' \
+                "$1" "$(sig_for "$(basename "$2").sig")" "$REPO" "$TAG" "$(basename "$2")"
+            fi
+          }
+          entries=$(entry darwin-aarch64 "$mac_zip")
+          win=$(entry windows-x86_64 "$win_zip"); [ -n "$win" ] && entries="$entries,$win"
+          lin=$(entry linux-x86_64 "$lin_zip"); [ -n "$lin" ] && entries="$entries,$lin"
+          jq -n --arg version "$TAG" \
+                --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+                --argjson platforms "{$entries}" \
+                '{version: $version, notes: "See the release notes", pub_date: $date, platforms: $platforms}' \
+                > latest.json
+          cat latest.json
+
+      - name: Upload release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/**/*
+            dist/latest.json

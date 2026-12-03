@@ -82,6 +82,36 @@ cd src-tauri && cargo tauri build   # produces .deb / .AppImage
 - Tracker blocking uses `WebKitUserContentFilter` (WebKitGTK ≥ 2.30; the
   crate is pinned with `v2_40` support).
 
+## CI builds & releases
+
+`.github/workflows/build.yml` builds all three platforms (tag pushes `v*`
+or manual dispatch), signs artifacts, and on tags publishes a GitHub
+Release with the installers plus `latest.json` for the updater.
+
+### Required secrets (repo → Settings → Secrets and variables → Actions)
+
+| Secret | Purpose |
+|---|---|
+| `TAURI_SIGNING_PRIVATE_KEY` | minisign key for updater signatures (already set from `~/.tauri/illinor.key`) |
+| `APPLE_SIGNING_IDENTITY` | e.g. `Developer ID Application: Name (TEAMID)` — macOS signing |
+| `APPLE_ID` | Apple ID email — notarization |
+| `APPLE_PASSWORD` | App-specific password — notarization |
+| `APPLE_TEAM_ID` | 10-char team ID — notarization |
+| `AZURE_TENANT_ID` | Azure Trusted Signing auth (service principal) |
+| `AZURE_CLIENT_ID` | Azure Trusted Signing auth |
+| `AZURE_CLIENT_SECRET` | Azure Trusted Signing auth |
+
+### Required variables (Actions → Variables)
+
+| Variable | Purpose |
+|---|---|
+| `AZURE_TRUSTED_SIGNING_ACCOUNT` | Trusted Signing account name |
+| `AZURE_CERTIFICATE_PROFILE` | Certificate profile name |
+| `AZURE_TRUSTED_SIGNING_ENDPOINT` | Optional; defaults to `https://eus.codesigning.azure.net` (use your account's region) |
+
+Signing steps are skipped gracefully when secrets are absent, so the
+workflow still produces unsigned builds until secrets are configured.
+
 ## Auto-updates
 
 The updater (`tauri-plugin-updater`) is wired in: Browser menu →
@@ -92,13 +122,14 @@ Key management:
 
 - **Public key**: embedded in `tauri.conf.json` (`plugins.updater.pubkey`).
 - **Private key**: `~/.tauri/illinor.key` on the signing machine — never
-  commit it. In CI, put it in the `TAURI_SIGNING_PRIVATE_KEY` secret
-  (and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` if encrypted).
-- The endpoint currently points at
-  `https://github.com/arpit/illinor-browser/releases/latest/download/latest.json`
-  — change it to the real repository, and publish a `latest.json` with each
-  release (the Tauri bundler/action generates it when
-  `TAURI_SIGNING_PRIVATE_KEY` is set).
+  commit it. In CI it lives in the `TAURI_SIGNING_PRIVATE_KEY` secret.
+- The endpoint is
+  `https://github.com/arpit85/illinor-browser/releases/latest/download/latest.json`;
+  the release job generates `latest.json` from the signed artifacts.
+- **Caveat**: release downloads from a *private* repository require
+  authentication, so the in-app updater will not be able to fetch updates
+  while the repo is private. Make the repo public (or proxy the endpoint)
+  for updater use.
 
 Until the first signed release is published, the check reports a friendly
 error — that is expected.

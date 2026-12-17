@@ -1,0 +1,57 @@
+[package]
+name = "illinor-browser-cef"
+version = "0.1.0"
+edition = "2021"
+description = "Illinor Browser — CEF-first (embedded Chromium) secure browser engine"
+publish = false
+
+[features]
+default = ["accelerated_osr"]
+accelerated_osr = ["cef/accelerated_osr"]
+
+[[bin]]
+name = "illinor-browser-cef"
+path = "src/main.rs"
+
+[[bin]]
+name = "illinor_browser_cef_helper"
+path = "src/bin/illinor_browser_cef_helper.rs"
+
+[[bin]]
+name = "osr_browser"
+path = "src/bin/osr_browser/main.rs"
+
+[package.metadata.cef.bundle]
+helper_name = "illinor_browser_cef_helper"
+
+[dependencies]
+# Sandbox disabled for development (needs signed entitlements to enable).
+cef = { version = "158", default-features = false, features = ["build-util", "resources"] }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# OSR browser: winit window + wgpu surface + off-screen Chromium rendering
+wgpu = "30"
+winit = "0.30"
+bytemuck = "1"
+pollster = "0.4"
+env_logger = "0.11"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.3"
+objc2-foundation = "0.3.2"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "NSApplication",
+    "NSEvent",
+    "NSResponder",
+    "NSView",
+    "NSWindow",
+] }
+objc2-metal = { version = "0.3", features = ["objc2-io-surface"] }
+objc2-io-surface = "0.3.2"
+
+[profile.release]
+lto = true

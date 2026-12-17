@@ -1,0 +1,39 @@
+[package]
+name = "illinor-engine-poc"
+version = "0.1.0"
+edition = "2021"
+description = "Illinor Browser — embedded Chromium (CEF) engine proof-of-concept with EME/DRM probe"
+publish = false
+
+[[bin]]
+name = "illinor-engine-poc"
+path = "src/main.rs"
+
+# macOS requires a helper app for Chromium subprocesses (see
+# https://bitbucket.org/chromiumembedded/cef/wiki/MacSetup).
+[[bin]]
+name = "illinor_engine_poc_helper"
+path = "src/bin/illinor_engine_poc_helper.rs"
+
+[package.metadata.cef.bundle]
+helper_name = "illinor_engine_poc_helper"
+
+[dependencies]
+# Sandbox disabled for the PoC: the renderer sandbox needs signed entitlements,
+# which the bundler does not add. Re-enable ("cef/sandbox") before shipping.
+cef = { version = "158", default-features = false, features = ["build-util", "resources"] }
+anyhow = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.3"
+objc2-foundation = "0.3.2"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "NSApplication",
+    "NSEvent",
+    "NSResponder",
+    "NSView",
+    "NSWindow",
+] }
+
+[profile.release]
+lto = true

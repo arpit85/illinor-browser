@@ -288,6 +288,10 @@ pub fn create_tab(url: &str) -> Option<u64> {
         Some(&cef_url),
         Some(&BrowserSettings {
             windowless_frame_rate: 60,
+            // Off-screen browsers are transparent by default, which would
+            // show the window's black clear colour behind every page that
+            // does not set its own background. Opaque white, as sites expect.
+            background_color: 0xFFFF_FFFF,
             ..Default::default()
         }),
         None,
@@ -456,6 +460,40 @@ pub fn navigate_active(input: &str) {
 pub fn reload_active() {
     if let Some(browser) = active_browser() {
         browser.reload();
+    }
+}
+
+/// Delete the current site's cookies (after asking) and reload the tab.
+pub fn clear_cookies_active() {
+    let id = active_id();
+    let url = TABS.with(|t| {
+        t.borrow().iter().find(|e| e.id == id).map(|e| e.url.clone())
+    });
+    let host = url
+        .and_then(|u| url::Url::parse(&u).ok())
+        .and_then(|u| u.host_str().map(str::to_string));
+    let Some(host) = host.filter(|h| !h.is_empty()) else {
+        crate::chrome_osr::toast("info", "No website open", "there are no cookies to clear");
+        return;
+    };
+    let sure = crate::dialogs::confirm(
+        &format!("Clear cookies for {host}?"),
+        "You will be signed out of this site, and of related sites that share its cookies.",
+        "Clear",
+        "Cancel",
+    );
+    if !sure {
+        return;
+    }
+    let label = host.clone();
+    let started = crate::profile::clear_site_cookies(&host, move || {
+        crate::chrome_osr::toast("info", "Cookies cleared", &label);
+        if let Some(browser) = browser_of(id) {
+            browser.reload();
+        }
+    });
+    if !started {
+        crate::chrome_osr::toast("error", "Could not clear cookies", &host);
     }
 }
 

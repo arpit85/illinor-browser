@@ -27,7 +27,7 @@ static SHIELD: OnceLock<Shield> = OnceLock::new();
 
 /// Same per-user directory the Tauri app uses, so custom block lists
 /// (`blocklist-custom.txt`, `trackerblock-custom.txt`) are shared.
-fn config_dir() -> PathBuf {
+pub fn config_dir() -> PathBuf {
     let home = || PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
     if cfg!(target_os = "macos") {
         home().join("Library/Application Support/com.illinor.browser")

@@ -86,6 +86,18 @@ wrap_browser_process_handler! {
             *self.handler.is_cef_ready.borrow_mut() = true;
         }
 
+        /// Someone launched a second copy on this profile: bring this one
+        /// forward instead of letting Chromium open its own window.
+        fn on_already_running_app_relaunch(
+            &self,
+            _command_line: Option<&mut CommandLine>,
+            _current_directory: Option<&CefString>,
+        ) -> ::std::os::raw::c_int {
+            eprintln!("[illinor-profile] second launch, focusing this window");
+            crate::tabs_osr::defer(crate::ui::focus_window);
+            1
+        }
+
         fn on_before_child_process_launch(&self, command_line: Option<&mut CommandLine>) {
             let Some(command_line) = command_line else {
                 return;

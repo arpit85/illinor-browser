@@ -240,6 +240,7 @@ fn handle_command(cmd: &str) {
         "zoomreset" => crate::tabs_osr::zoom_active(None),
         "findstop" => crate::tabs_osr::stop_find_active(),
         "focuscontent" => crate::input::focus_slot(crate::input::SLOT_CONTENT),
+        "clearcookies" => crate::tabs_osr::clear_cookies_active(),
         "toggle_tor" => toast("info", "tor", "wired in the Tor increment"),
         other => eprintln!("[illinor-chrome] unknown command: {other}"),
     }
@@ -302,6 +303,7 @@ pub const CHROME_HTML: &str = r#"<!doctype html>
   <button onclick="go()">Go</button>
   <button onclick="cmd('newtab')">+ New Tab</button>
   <button onclick="cmd('closetab')">&#10005; Close</button>
+  <button onclick="cmd('clearcookies')" title="Delete this site's cookies and reload">Clear Cookies</button>
   <button onclick="cmd('toggle_tor')">Tor</button>
 </div>
 <div id="tabs"></div>

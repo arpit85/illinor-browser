@@ -9,6 +9,7 @@ mod guard;
 mod input;
 #[cfg(target_os = "macos")]
 mod mac_app;
+mod profile;
 mod shield;
 mod ui;
 mod tabs_osr;
@@ -658,8 +659,7 @@ fn main() -> std::process::ExitCode {
         // non-browser process does not initialize cef
         return 0.into();
     }
-    // Per-instance cache dir lives next to the settings (see below).
-    let cache_path = format!("/tmp/illinor-osr-cache-{}", std::process::id());
+    let profile = profile::Profile::open();
     let settings = Settings {
         windowless_rendering_enabled: true as _,
         external_message_pump: true as _,
@@ -667,20 +667,27 @@ fn main() -> std::process::ExitCode {
         // Chromium's sandboxed helper init traps. Re-enable the sandbox with
         // proper entitlements before any distribution build.
         no_sandbox: 1,
-        // Per-instance cache dir: two live instances sharing one Chromium
-        // cache corrupt each other and can crash one of them.
-        root_cache_path: CefString::from(cache_path.as_str()),
+        root_cache_path: profile.root_cache_path(),
+        cache_path: profile.cache_path(),
         ..Default::default()
     };
-    assert_eq!(
-        initialize(
-            Some(args.as_main_args()),
-            Some(&settings),
-            Some(&mut app),
-            std::ptr::null_mut(),
-        ),
-        1
+    let initialized = initialize(
+        Some(args.as_main_args()),
+        Some(&settings),
+        Some(&mut app),
+        std::ptr::null_mut(),
     );
+    if initialized != 1 {
+        // Usually: this profile is already open in another window. Chromium
+        // allows one process per profile and has told that one to come
+        // forward (see `on_already_running_app_relaunch`).
+        eprintln!(
+            "[illinor-profile] not starting: the profile is already in use, or Chromium failed to initialize (code {})",
+            get_exit_code()
+        );
+        profile.close();
+        return ExitCode::SUCCESS;
+    }
 
     // Load the HTTPS / phishing / tracker policy before any tab exists.
     shield::init();
@@ -725,7 +732,7 @@ fn main() -> std::process::ExitCode {
     ui::clear_window();
     drop(app);
     cef::shutdown();
-    let _ = std::fs::remove_dir_all(&cache_path);
+    profile.close();
     ret
 }
 

@@ -37,6 +37,14 @@ fn with_window<R>(f: impl FnOnce(&Window) -> R) -> Option<R> {
     WINDOW.with(|w| w.borrow().as_ref().map(|w| f(w)))
 }
 
+/// Bring the browser window to the front.
+pub fn focus_window() {
+    with_window(|w| {
+        w.set_minimized(false);
+        w.focus_window();
+    });
+}
+
 /// Physical pixels per logical pixel on the window's current display.
 pub fn scale() -> f32 {
     SCALE.get()

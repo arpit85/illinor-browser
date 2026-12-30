@@ -86,6 +86,10 @@ wrap_browser_process_handler! {
             *self.handler.is_cef_ready.borrow_mut() = true;
         }
 
+        fn on_schedule_message_pump_work(&self, delay_ms: i64) {
+            crate::pump::schedule(delay_ms);
+        }
+
         /// Someone launched a second copy on this profile: bring this one
         /// forward instead of letting Chromium open its own window.
         fn on_already_running_app_relaunch(
@@ -267,6 +271,7 @@ wrap_render_handler! {
                 return; // late frame from a tab that was just closed
             }
 
+            let started = std::time::Instant::now();
             let slot = self.handler.slot as usize;
             if !ACCEL_LOGGED[slot].swap(true, std::sync::atomic::Ordering::SeqCst) {
                 eprintln!("[illinor-osr] accelerated paint path active (slot {slot})");
@@ -274,10 +279,6 @@ wrap_render_handler! {
 
             let src_texture = {
                 use cef::osr_texture_import::shared_texture_handle::SharedTextureHandle;
-
-                if type_ != PaintElementType::default() {
-                    return;
-                }
 
                 let shared_handle = SharedTextureHandle::new(info);
                 if let SharedTextureHandle::Unsupported = shared_handle {
@@ -298,79 +299,8 @@ wrap_render_handler! {
                 }
             };
 
-            let sampler = self
-                .handler
-                ._device
-                .create_sampler(&wgpu::SamplerDescriptor {
-                    address_mode_u: wgpu::AddressMode::ClampToEdge,
-                    address_mode_v: wgpu::AddressMode::ClampToEdge,
-                    address_mode_w: wgpu::AddressMode::ClampToEdge,
-                    mag_filter: wgpu::FilterMode::Linear,
-                    min_filter: wgpu::FilterMode::Linear,
-                    mipmap_filter: wgpu::MipmapFilterMode::Linear,
-                    ..Default::default()
-                });
-
-            let texture_bind_group_layout =
-                self.handler
-                    ._device
-                    .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                        label: Some("Cef Texture Bind Group Layout"),
-                        entries: &[
-                            wgpu::BindGroupLayoutEntry {
-                                binding: 0,
-                                visibility: wgpu::ShaderStages::FRAGMENT,
-                                ty: wgpu::BindingType::Texture {
-                                    multisampled: false,
-                                    view_dimension: wgpu::TextureViewDimension::D2,
-                                    sample_type: wgpu::TextureSampleType::Float {
-                                        filterable: true,
-                                    },
-                                },
-                                count: None,
-                            },
-                            wgpu::BindGroupLayoutEntry {
-                                binding: 1,
-                                visibility: wgpu::ShaderStages::FRAGMENT,
-                                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                                count: None,
-                            },
-                        ],
-                    });
-
-            let bind_group = self
-                .handler
-                ._device
-                .create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("Cef Texture Bind Group"),
-                    layout: &texture_bind_group_layout,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: wgpu::BindingResource::TextureView(&src_texture.create_view(
-                                &wgpu::TextureViewDescriptor {
-                                    label: Some("Cef Texture View"),
-                                    ..Default::default()
-                                },
-                            )),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::Sampler(&sampler),
-                        },
-                    ],
-                });
-
-            if self.handler.slot == 0 {
-                crate::tabs_osr::CONTENT_TEXTURES.with(|m| {
-                    m.borrow_mut().insert(self.handler.tab_id, bind_group);
-                });
-            } else {
-                TEXTURE_CHROME.with_borrow_mut(|texture| {
-                    texture.replace(bind_group);
-                });
-            }
-            mark_dirty();
+            store_frame(&self.handler, type_, Frame::new(&self.handler._device, src_texture));
+            crate::perf::paint(self.handler.slot, 0, started.elapsed());
         }
 
         #[cfg(all(
@@ -381,7 +311,7 @@ wrap_render_handler! {
             &self,
             _browser: Option<&mut Browser>,
             type_: PaintElementType,
-            _dirty_rects: Option<&[Rect]>,
+            dirty_rects: Option<&[Rect]>,
             buffer: *const u8,
             width: ::std::os::raw::c_int,
             height: ::std::os::raw::c_int,
@@ -468,133 +398,52 @@ wrap_render_handler! {
 
             }
 
-            // Create texture from CEF paint buffer
-            let texture_desc = TextureDescriptor {
-                label: Some("CEF Paint Texture"),
-                size: Extent3d {
-                    width: width as u32,
-                    height: height as u32,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: TextureDimension::D2,
-                format: wgpu::TextureFormat::Bgra8Unorm,
-                usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
-                view_formats: &[],
-            };
+            let started = std::time::Instant::now();
+            let (w, h) = (width as u32, height as u32);
+            let is_view = type_ == PaintElementType::default();
 
-            let texture = self.handler._device.create_texture(&texture_desc);
-
-            // Upload the CEF buffer data to the texture
-            self.handler._queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &texture,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                buffer_slice,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(4 * width as u32),
-                    rows_per_image: Some(height as u32),
-                },
-                texture_desc.size,
-            );
-
-            // Create sampler
-            let sampler = self
-                .handler
-                ._device
-                .create_sampler(&wgpu::SamplerDescriptor {
-                    address_mode_u: wgpu::AddressMode::ClampToEdge,
-                    address_mode_v: wgpu::AddressMode::ClampToEdge,
-                    address_mode_w: wgpu::AddressMode::ClampToEdge,
-                    mag_filter: wgpu::FilterMode::Linear,
-                    min_filter: wgpu::FilterMode::Linear,
-                    mipmap_filter: wgpu::MipmapFilterMode::Linear,
-                    ..Default::default()
-                });
-
-            // Create bind group layout (matching the existing one)
-            let texture_bind_group_layout =
-                self.handler
-                    ._device
-                    .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                        label: Some("CEF Texture Bind Group Layout Linux"),
-                        entries: &[
-                            wgpu::BindGroupLayoutEntry {
-                                binding: 0,
-                                visibility: wgpu::ShaderStages::FRAGMENT,
-                                ty: wgpu::BindingType::Texture {
-                                    multisampled: false,
-                                    view_dimension: wgpu::TextureViewDimension::D2,
-                                    sample_type: wgpu::TextureSampleType::Float {
-                                        filterable: true,
-                                    },
-                                },
-                                count: None,
-                            },
-                            wgpu::BindGroupLayoutEntry {
-                                binding: 1,
-                                visibility: wgpu::ShaderStages::FRAGMENT,
-                                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                                count: None,
-                            },
-                        ],
-                    });
-
-            // Create bind group
-            let bind_group = self
-                .handler
-                ._device
-                .create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("CEF Texture Bind Group Linux"),
-                    layout: &texture_bind_group_layout,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: wgpu::BindingResource::TextureView(&texture.create_view(
-                                &wgpu::TextureViewDescriptor {
-                                    label: Some("CEF Texture View Linux"),
-                                    ..Default::default()
-                                },
-                            )),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::Sampler(&sampler),
-                        },
-                    ],
-                });
-
-            // Popup widgets go to their own layer, never over the page.
-            if type_ != PaintElementType::default() {
-                let owner = (self.handler.slot, self.handler.tab_id);
-                POPUP.with_borrow_mut(|p| {
-                    if let Some(layer) = p.as_mut().filter(|l| l.owner == owner) {
-                        if debug_dump_enabled() {
-                            eprintln!("[illinor-osr] popup painted {width}x{height} at {:?}", layer.rect);
-                        }
-                        layer.bind_group = Some(bind_group);
-                    }
-                });
-                mark_dirty();
-                return;
-            }
-
-            // Update the global texture
-            if self.handler.slot == 0 {
-                crate::tabs_osr::CONTENT_TEXTURES.with(|m| {
-                    m.borrow_mut().insert(self.handler.tab_id, bind_group);
-                });
+            // Same size as the frame we already have: update only the areas
+            // Chromium says changed. Otherwise upload everything into a new
+            // texture.
+            let key = (self.handler.slot, self.handler.tab_id);
+            let reused = if is_view {
+                FRAMES.with_borrow(|f| {
+                    f.get(&key)
+                        .filter(|f| f.is_bgra(w, h))
+                        .map(|f| f.texture.clone())
+                })
             } else {
-                TEXTURE_CHROME.with_borrow_mut(|texture| {
-                    texture.replace(bind_group);
-                });
-            }
-            mark_dirty();
+                None
+            };
+            let full = [Rect { x: 0, y: 0, width, height }];
+            let uploaded = match reused {
+                Some(texture) => {
+                    let rects = dirty_rects.filter(|r| !r.is_empty()).unwrap_or(&full);
+                    let bytes = upload(&self.handler._queue, &texture, buffer_slice, (w, h), rects);
+                    mark_dirty();
+                    bytes
+                }
+                None => {
+                    let texture = self.handler._device.create_texture(&TextureDescriptor {
+                        label: Some("CEF Paint Texture"),
+                        size: Extent3d {
+                            width: w,
+                            height: h,
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: TextureDimension::D2,
+                        format: wgpu::TextureFormat::Bgra8Unorm,
+                        usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+                        view_formats: &[],
+                    });
+                    let bytes = upload(&self.handler._queue, &texture, buffer_slice, (w, h), &full);
+                    store_frame(&self.handler, type_, Frame::new(&self.handler._device, texture));
+                    bytes
+                }
+            };
+            crate::perf::paint(self.handler.slot, uploaded, started.elapsed());
         }
     }
 }
@@ -605,8 +454,170 @@ impl RenderHandlerBuilder {
     }
 }
 
+/// The latest picture of one browser, ready to draw.
+struct Frame {
+    texture: wgpu::Texture,
+    bind_group: wgpu::BindGroup,
+}
+
+impl Frame {
+    fn new(device: &wgpu::Device, texture: wgpu::Texture) -> Self {
+        // The layout and sampler never change; build them once.
+        thread_local! {
+            static SHARED: std::cell::OnceCell<(wgpu::BindGroupLayout, wgpu::Sampler)> =
+                const { std::cell::OnceCell::new() };
+        }
+        let bind_group = SHARED.with(|shared| {
+            let (layout, sampler) = shared.get_or_init(|| {
+                (
+                    device.create_bind_group_layout(&FRAME_LAYOUT),
+                    device.create_sampler(&wgpu::SamplerDescriptor {
+                        mag_filter: wgpu::FilterMode::Linear,
+                        min_filter: wgpu::FilterMode::Linear,
+                        ..Default::default()
+                    }),
+                )
+            });
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("CEF Frame"),
+                layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(
+                            &texture.create_view(&wgpu::TextureViewDescriptor::default()),
+                        ),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(sampler),
+                    },
+                ],
+            })
+        });
+        Self {
+            texture,
+            bind_group,
+        }
+    }
+
+    fn is_bgra(&self, w: u32, h: u32) -> bool {
+        self.texture.width() == w
+            && self.texture.height() == h
+            && self.texture.format() == wgpu::TextureFormat::Bgra8Unorm
+    }
+}
+
+/// Bind group layout of a frame (shared with the render pipeline).
+pub const FRAME_LAYOUT: wgpu::BindGroupLayoutDescriptor<'static> =
+    wgpu::BindGroupLayoutDescriptor {
+        label: Some("CEF Frame Layout"),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    multisampled: false,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+        ],
+    };
+
+/// Copy `rects` of a full BGRA page buffer into `texture`. Returns the
+/// number of bytes uploaded.
+fn upload(
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    buffer: &[u8],
+    (w, h): (u32, u32),
+    rects: &[Rect],
+) -> usize {
+    let mut bytes = 0;
+    for r in rects {
+        // Clamp: a rectangle outside the buffer would be a validation
+        // error, which aborts the process.
+        let x0 = r.x.clamp(0, w as i32) as u32;
+        let y0 = r.y.clamp(0, h as i32) as u32;
+        let x1 = r.x.saturating_add(r.width).clamp(0, w as i32) as u32;
+        let y1 = r.y.saturating_add(r.height).clamp(0, h as i32) as u32;
+        if x1 <= x0 || y1 <= y0 {
+            continue;
+        }
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x: x0, y: y0, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            buffer,
+            wgpu::TexelCopyBufferLayout {
+                offset: (y0 as u64 * w as u64 + x0 as u64) * 4,
+                bytes_per_row: Some(4 * w),
+                rows_per_image: None,
+            },
+            wgpu::Extent3d {
+                width: x1 - x0,
+                height: y1 - y0,
+                depth_or_array_layers: 1,
+            },
+        );
+        bytes += (x1 - x0) as usize * (y1 - y0) as usize * 4;
+    }
+    bytes
+}
+
+/// Make `frame` the current picture of the handler's page, toolbar or popup.
+fn store_frame(handler: &OsrRenderHandler, type_: PaintElementType, frame: Frame) {
+    let key = (handler.slot, handler.tab_id);
+    if type_ == PaintElementType::default() {
+        FRAMES.with_borrow_mut(|f| f.insert(key, frame));
+    } else {
+        // Popup widgets go to their own layer, never over the page.
+        POPUP.with_borrow_mut(|p| {
+            if let Some(layer) = p.as_mut().filter(|l| l.owner == key) {
+                if debug_dump_enabled() {
+                    eprintln!(
+                        "[illinor-osr] popup painted {}x{} at {:?}",
+                        frame.texture.width(),
+                        frame.texture.height(),
+                        layer.rect
+                    );
+                }
+                layer.bind_group = Some(frame.bind_group);
+            }
+        });
+    }
+    mark_dirty();
+}
+
+/// Current picture of a browser: (0, tab id) for pages, (1, 0) for the
+/// toolbar.
+pub fn frame(slot: u8, tab_id: u64) -> Option<wgpu::BindGroup> {
+    FRAMES.with_borrow(|f| f.get(&(slot, tab_id)).map(|f| f.bind_group.clone()))
+}
+
+/// Free the picture of a closed tab.
+pub fn drop_frame(tab_id: u64) {
+    FRAMES.with_borrow_mut(|f| f.remove(&(0, tab_id)));
+}
+
+/// Free every picture (shutdown).
+pub fn drop_all_frames() {
+    FRAMES.with_borrow_mut(|f| f.clear());
+}
+
 thread_local! {
-    pub static TEXTURE_CHROME: RefCell<Option<wgpu::BindGroup>> = const { RefCell::new(None) };
+    static FRAMES: RefCell<std::collections::HashMap<(u8, u64), Frame>> = RefCell::default();
     /// Top-left of the window's content area on screen, in logical pixels.
     static WINDOW_ORIGIN: std::cell::Cell<(f32, f32)> = const { std::cell::Cell::new((0.0, 0.0)) };
 }
@@ -689,5 +700,88 @@ wrap_request_context_handler! {
 impl RequestContextHandlerBuilder {
     pub(crate) fn build(handler: OsrRequestContextHandler) -> RequestContextHandler {
         Self::new(handler)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Read a BGRA texture back from the GPU.
+    fn read_back(device: &wgpu::Device, queue: &wgpu::Queue, t: &wgpu::Texture) -> Vec<u8> {
+        let (w, h) = (t.width(), t.height());
+        let row = (w * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let out = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: (row * h) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            t.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &out,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row),
+                    rows_per_image: None,
+                },
+            },
+            t.size(),
+        );
+        queue.submit([encoder.finish()]);
+        out.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap());
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let data = out.slice(..).get_mapped_range().unwrap();
+        data.chunks(row as usize)
+            .flat_map(|r| r[..w as usize * 4].to_vec())
+            .collect()
+    }
+
+    #[test]
+    fn partial_uploads_touch_only_the_changed_areas() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let (w, h) = (37u32, 23u32);
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Bgra8Unorm,
+            usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let rect = |x, y, width, height| Rect { x, y, width, height };
+        let old: Vec<u8> = (0..w * h * 4).map(|i| (i % 251) as u8).collect();
+        let new: Vec<u8> = old.iter().map(|b| b ^ 0xFF).collect();
+
+        let all = upload(&queue, &texture, &old, (w, h), &[rect(0, 0, w as i32, h as i32)]);
+        assert_eq!(all, old.len());
+        // Two ordinary areas, one hanging over the bottom-right corner, and
+        // two that are entirely outside or empty.
+        let rects = [
+            rect(3, 2, 5, 4),
+            rect(0, 22, 37, 1),
+            rect(30, 18, 100, 100),
+            rect(-9, -9, 5, 5),
+            rect(4, 4, 0, 7),
+        ];
+        upload(&queue, &texture, &new, (w, h), &rects);
+
+        let got = read_back(&device, &queue, &texture);
+        for y in 0..h as i32 {
+            for x in 0..w as i32 {
+                let changed = rects.iter().any(|r| {
+                    x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height
+                });
+                let i = (y as usize * w as usize + x as usize) * 4;
+                let want = if changed { &new } else { &old };
+                assert_eq!(got[i..i + 4], want[i..i + 4], "pixel {x},{y}");
+            }
+        }
     }
 }

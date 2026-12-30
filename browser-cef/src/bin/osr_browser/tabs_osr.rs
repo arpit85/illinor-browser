@@ -217,7 +217,6 @@ fn window_info() -> WindowInfo {
     WindowInfo {
         windowless_rendering_enabled: true as _,
         shared_texture_enabled: accel as _,
-        external_begin_frame_enabled: accel as _,
         ..Default::default()
     }
 }
@@ -364,9 +363,7 @@ pub fn close_tab(id: u64) {
         return;
     };
     // Drop the closed tab's paint texture (avoids stale bind groups).
-    CONTENT_TEXTURES.with(|m| {
-        m.borrow_mut().remove(&entry.id);
-    });
+    crate::webrender::drop_frame(entry.id);
     crate::webrender::clear_popup_for_tab(entry.id);
     if was_active && crate::ui::is_page_fullscreen() {
         crate::ui::set_page_fullscreen(false);
@@ -400,7 +397,7 @@ pub fn close_active() {
 /// Close every tab browser (application shutdown).
 pub fn close_all() {
     let entries = TABS.with(|t| std::mem::take(&mut *t.borrow_mut()));
-    CONTENT_TEXTURES.with(|m| m.borrow_mut().clear());
+    crate::webrender::drop_all_frames();
     for entry in entries {
         if let Some(host) = entry.browser.host() {
             host.close_browser(1);
@@ -712,7 +709,7 @@ pub fn push_state() {
 }
 
 pub fn content_texture(id: u64) -> Option<wgpu::BindGroup> {
-    CONTENT_TEXTURES.with(|m| m.borrow().get(&id).cloned())
+    crate::webrender::frame(0, id)
 }
 
 fn percent_encode(s: &str) -> String {
@@ -1245,8 +1242,3 @@ wrap_resource_request_handler! {
     }
 }
 
-// Per-tab paint output, keyed by tab id (written from paint callbacks).
-thread_local! {
-    pub static CONTENT_TEXTURES: RefCell<HashMap<u64, wgpu::BindGroup>> =
-        RefCell::new(HashMap::new());
-}

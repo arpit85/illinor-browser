@@ -9,7 +9,9 @@ mod guard;
 mod input;
 #[cfg(target_os = "macos")]
 mod mac_app;
+mod perf;
 mod profile;
+mod pump;
 mod shield;
 mod ui;
 mod tabs_osr;
@@ -27,13 +29,13 @@ use winit::{
     application::ApplicationHandler,
     event::WindowEvent,
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
-    platform::pump_events::{EventLoopExtPumpEvents, PumpStatus},
+    platform::run_on_demand::EventLoopExtRunOnDemand,
     window::{Window, WindowAttributes, WindowId},
 };
 
 use crate::webrender::{
     OsrApp, OsrRenderHandler, OsrRequestContextHandler, RequestContextHandlerBuilder,
-    RenderHandlerBuilder, TEXTURE_CHROME,
+    RenderHandlerBuilder,
 };
 
 struct State {
@@ -83,27 +85,7 @@ impl State {
         let surface = instance.create_surface(window.clone()).unwrap();
         let surface_format = wgpu::TextureFormat::Bgra8Unorm;
         let texture_bind_group_layout =
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("Cef Texture Bind Group Layout"),
-                entries: &[
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 0,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Texture {
-                            multisampled: false,
-                            view_dimension: wgpu::TextureViewDimension::D2,
-                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 1,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                        count: None,
-                    },
-                ],
-            });
+            device.create_bind_group_layout(&webrender::FRAME_LAYOUT);
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Cef Shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
@@ -173,10 +155,6 @@ impl State {
         state
     }
 
-    fn get_window(&self) -> &Window {
-        &self.window
-    }
-
     fn configure_surface(&self) {
         let surface_config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -233,7 +211,7 @@ impl State {
         let chrome_h = ((ui::chrome_height() * scale) as u32).min(h.saturating_sub(1));
         let active = tabs_osr::active_id();
         let content = tabs_osr::content_texture(active);
-        let chrome = TEXTURE_CHROME.with_borrow(|t| t.clone());
+        let chrome = webrender::frame(1, 0);
         // Open popup widgets (`<select>` lists) for the page and the toolbar,
         // as window-space physical rects clamped to the surface.
         let popup_rect = |layer: Option<((i32, i32, i32, i32), wgpu::BindGroup)>, top: u32| {
@@ -313,7 +291,6 @@ struct App {
     chrome_size: std::rc::Rc<RefCell<winit::dpi::LogicalSize<f32>>>,
     cursor: Option<winit::dpi::PhysicalPosition<f64>>,
     selftest: Option<cef::Task>,
-    accelerated: bool,
 }
 
 impl App {
@@ -324,7 +301,6 @@ impl App {
             chrome_size: std::rc::Rc::new(RefCell::new(winit::dpi::LogicalSize::new(0.0, 0.0))),
             cursor: None,
             selftest: None,
-            accelerated: false,
         }
     }
 
@@ -420,7 +396,6 @@ impl ApplicationHandler for App {
         // per damage frame) is the stable default.
         let accelerated =
             accelerated_osr && std::env::var("ILLINOR_OSR_ACCELERATED").is_ok();
-        self.accelerated = accelerated;
         let device_scale_factor = window.scale_factor();
         let win_logical = window.inner_size().to_logical(device_scale_factor);
         let mut context = cef::request_context_create_context(
@@ -455,7 +430,6 @@ impl ApplicationHandler for App {
         let chrome_window_info = WindowInfo {
             windowless_rendering_enabled: true as _,
             shared_texture_enabled: accelerated as _,
-            external_begin_frame_enabled: accelerated as _,
             ..Default::default()
         };
         let chrome_rh = RenderHandlerBuilder::build(chrome_handler);
@@ -510,17 +484,9 @@ impl ApplicationHandler for App {
                 event_loop.exit();
             }
             WindowEvent::RedrawRequested => {
-                if self.accelerated {
-                    tabs_osr::with_all_hosts(|host| host.send_external_begin_frame());
-                    if let Some(host) = self.chrome.as_mut().and_then(|b| b.host()) {
-                        host.send_external_begin_frame();
-                    }
-                }
+                let started = std::time::Instant::now();
                 state.render();
-                if self.accelerated {
-                    // Externally driven frames: keep the loop ticking.
-                    state.get_window().request_redraw();
-                }
+                perf::render(started.elapsed());
             }
             WindowEvent::Resized(size) => {
                 state.resize(size);
@@ -582,13 +548,20 @@ impl ApplicationHandler for App {
     /// Runs at the end of every winit turn — including the turns winit
     /// spins internally during a live window resize, when the outer loop in
     /// `main` is blocked. Keeps Chromium painting throughout.
-    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
-        do_message_loop_work();
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(target_os = "macos")]
+        if mac_app::quit_requested() {
+            event_loop.exit();
+            return;
+        }
+        pump::run_if_due();
         tabs_osr::run_deferred();
         if ui::take_layout_dirty() {
             self.relayout(); // a page entered or left fullscreen
         }
         self.redraw_if_dirty();
+        perf::turn();
+        event_loop.set_control_flow(ControlFlow::WaitUntil(pump::deadline()));
     }
 }
 
@@ -694,22 +667,17 @@ fn main() -> std::process::ExitCode {
 
     let mut event_loop = EventLoop::new().unwrap();
 
-    // Sleep in the OS event queue: wake immediately for input, otherwise
-    // every few ms to give Chromium its turn (see the pump timeout below).
-    event_loop.set_control_flow(ControlFlow::Wait);
+    pump::set_waker(event_loop.create_proxy());
 
     let mut app = App::new();
-    let ret = loop {
-        // CEF work, deferred commands and redraw scheduling happen in
-        // `App::about_to_wait`, which winit calls on every turn.
-        let status = event_loop.pump_app_events(Some(Duration::from_millis(4)), &mut app);
-
-        if let PumpStatus::Exit(exit_code) = status {
-            break ExitCode::from(exit_code as u8);
-        }
-        #[cfg(target_os = "macos")]
-        if mac_app::quit_requested() {
-            break ExitCode::SUCCESS;
+    // Run winit's normal loop, never `pump_app_events`: on macOS each poll
+    // stops itself by posting an event from inside the run loop, which wakes
+    // the loop, which posts again, and a CPU core is lost to it.
+    let ret = match event_loop.run_app_on_demand(&mut app) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("[illinor] event loop failed: {e}");
+            ExitCode::FAILURE
         }
     };
 
@@ -720,7 +688,7 @@ fn main() -> std::process::ExitCode {
         host.close_browser(1);
     }
     chrome_osr::clear_chrome_browser();
-    webrender::TEXTURE_CHROME.with_borrow_mut(|t| t.take());
+    webrender::drop_all_frames();
     for _ in 0..50 {
         do_message_loop_work();
         std::thread::sleep(Duration::from_millis(5));

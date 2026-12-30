@@ -33,10 +33,20 @@ wrap_app! {
             command_line.append_switch(Some(&"hide-crash-restore-bubble".into()));
             command_line.append_switch(Some(&"use-mock-keychain".into()));
             command_line.append_switch(Some(&"enable-logging=stderr".into()));
-            command_line.append_switch_with_value(
-                Some(&"remote-debugging-port".into()),
-                Some(&"9229".into()),
-            );
+            // Remote debugging lets any local process read and drive every
+            // tab, so it is strictly opt-in for development:
+            //   ILLINOR_DEVTOOLS_PORT=9229
+            if let Some(port) = std::env::var("ILLINOR_DEVTOOLS_PORT")
+                .ok()
+                .and_then(|p| p.parse::<u16>().ok())
+                .filter(|p| *p >= 1024)
+            {
+                eprintln!("[illinor-osr] DEVELOPMENT: remote debugging on 127.0.0.1:{port}");
+                command_line.append_switch_with_value(
+                    Some(&"remote-debugging-port".into()),
+                    Some(&port.to_string().as_str().into()),
+                );
+            }
         }
 
         fn browser_process_handler(&self) -> Option<cef::BrowserProcessHandler> {
@@ -99,6 +109,8 @@ impl BrowserProcessHandlerBuilder {
 
 #[derive(Clone)]
 pub struct OsrRenderHandler {
+    /// Scale at creation; the live value is `ui::scale()`.
+    #[allow(dead_code)]
     device_scale_factor: f32,
     size: std::rc::Rc<RefCell<winit::dpi::LogicalSize<f32>>>,
     /// 0 = content browser, 1 = chrome (toolbar) browser.
@@ -156,7 +168,7 @@ wrap_render_handler! {
             screen_info: Option<&mut ScreenInfo>,
         ) -> ::std::os::raw::c_int {
             if let Some(screen_info) = screen_info {
-                screen_info.device_scale_factor = self.handler.device_scale_factor;
+                screen_info.device_scale_factor = crate::ui::scale();
                 return true as _;
             }
             false as _
@@ -177,10 +189,54 @@ wrap_render_handler! {
             };
             let (ox, oy) = WINDOW_ORIGIN.get();
             // Content views sit below the toolbar strip.
-            let top = if self.handler.slot == 0 { crate::CHROME_HEIGHT } else { 0.0 };
+            let top = if self.handler.slot == 0 { crate::ui::chrome_height() } else { 0.0 };
             *screen_x = (ox + view_x as f32).round() as _;
             *screen_y = (oy + top + view_y as f32).round() as _;
             true as _
+        }
+
+        /// A `<select>` list or similar popup widget opened or closed. It is
+        /// painted separately (PET_POPUP) and composited over the page.
+        fn on_popup_show(&self, _browser: Option<&mut Browser>, show: ::std::os::raw::c_int) {
+            let owner = (self.handler.slot, self.handler.tab_id);
+            if debug_dump_enabled() {
+                eprintln!("[illinor-osr] popup show={show} owner={owner:?}");
+            }
+            POPUP.with_borrow_mut(|p| {
+                if show != 0 {
+                    *p = Some(PopupLayer { owner, rect: None, bind_group: None });
+                } else if p.as_ref().map(|l| l.owner == owner).unwrap_or(false) {
+                    *p = None;
+                }
+            });
+            mark_dirty();
+        }
+
+        fn on_popup_size(&self, _browser: Option<&mut Browser>, rect: Option<&Rect>) {
+            let Some(rect) = rect else { return };
+            let owner = (self.handler.slot, self.handler.tab_id);
+            POPUP.with_borrow_mut(|p| {
+                let layer = p.get_or_insert(PopupLayer { owner, rect: None, bind_group: None });
+                if layer.owner == owner {
+                    layer.rect = Some((rect.x, rect.y, rect.width, rect.height));
+                }
+            });
+            mark_dirty();
+        }
+
+        /// Where the text being composed sits, so the input-method candidate
+        /// window can open beside it.
+        fn on_ime_composition_range_changed(
+            &self,
+            _browser: Option<&mut Browser>,
+            _selected_range: Option<&Range>,
+            character_bounds: Option<&[Rect]>,
+        ) {
+            let Some(r) = character_bounds.and_then(|b| b.last()) else {
+                return;
+            };
+            let top = if self.handler.slot == 0 { crate::ui::chrome_height() } else { 0.0 };
+            crate::ui::set_ime_caret(r.x as f32, top + r.y as f32, r.width as f32, r.height as f32);
         }
 
         #[cfg(all(
@@ -312,7 +368,7 @@ wrap_render_handler! {
         fn on_paint(
             &self,
             _browser: Option<&mut Browser>,
-            _type_: PaintElementType,
+            type_: PaintElementType,
             _dirty_rects: Option<&[Rect]>,
             buffer: *const u8,
             width: ::std::os::raw::c_int,
@@ -501,6 +557,21 @@ wrap_render_handler! {
                     ],
                 });
 
+            // Popup widgets go to their own layer, never over the page.
+            if type_ != PaintElementType::default() {
+                let owner = (self.handler.slot, self.handler.tab_id);
+                POPUP.with_borrow_mut(|p| {
+                    if let Some(layer) = p.as_mut().filter(|l| l.owner == owner) {
+                        if debug_dump_enabled() {
+                            eprintln!("[illinor-osr] popup painted {width}x{height} at {:?}", layer.rect);
+                        }
+                        layer.bind_group = Some(bind_group);
+                    }
+                });
+                mark_dirty();
+                return;
+            }
+
             // Update the global texture
             if self.handler.slot == 0 {
                 crate::tabs_osr::CONTENT_TEXTURES.with(|m| {
@@ -526,6 +597,37 @@ thread_local! {
     pub static TEXTURE_CHROME: RefCell<Option<wgpu::BindGroup>> = const { RefCell::new(None) };
     /// Top-left of the window's content area on screen, in logical pixels.
     static WINDOW_ORIGIN: std::cell::Cell<(f32, f32)> = const { std::cell::Cell::new((0.0, 0.0)) };
+}
+
+/// An open popup widget (`<select>` list, date picker, …).
+struct PopupLayer {
+    /// (slot, tab id) of the browser that opened it.
+    owner: (u8, u64),
+    /// Position and size in the owner's view coordinates (logical px).
+    rect: Option<(i32, i32, i32, i32)>,
+    bind_group: Option<wgpu::BindGroup>,
+}
+
+thread_local! {
+    static POPUP: RefCell<Option<PopupLayer>> = const { RefCell::new(None) };
+}
+
+/// The popup to composite over browser (`slot`, `tab_id`), if one is open
+/// and painted: its view-space rect and texture.
+pub fn popup_layer(slot: u8, tab_id: u64) -> Option<((i32, i32, i32, i32), wgpu::BindGroup)> {
+    POPUP.with_borrow(|p| {
+        let layer = p.as_ref().filter(|l| l.owner == (slot, tab_id))?;
+        Some((layer.rect?, layer.bind_group.clone()?))
+    })
+}
+
+/// Drop any popup owned by a tab that is going away.
+pub fn clear_popup_for_tab(tab_id: u64) {
+    POPUP.with_borrow_mut(|p| {
+        if p.as_ref().map(|l| l.owner == (0, tab_id)).unwrap_or(false) {
+            *p = None;
+        }
+    });
 }
 
 pub fn set_window_origin(x: f32, y: f32) {

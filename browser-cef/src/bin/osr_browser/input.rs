@@ -517,6 +517,23 @@ fn handle_shortcut(mods: u32, logical: &Key) -> bool {
             crate::tabs_osr::reload_active();
             true
         }
+        "=" | "+" => {
+            crate::tabs_osr::zoom_active(Some(1.0));
+            true
+        }
+        "-" | "_" => {
+            crate::tabs_osr::zoom_active(Some(-1.0));
+            true
+        }
+        "0" => {
+            crate::tabs_osr::zoom_active(None);
+            true
+        }
+        "f" => {
+            focus_slot(SLOT_CHROME);
+            crate::chrome_osr::push_js("window.illinorShowFind && illinorShowFind()");
+            true
+        }
         "[" => {
             crate::tabs_osr::go_back_active();
             true
@@ -542,6 +559,61 @@ pub fn focus_address_bar() {
     crate::chrome_osr::push_js("window.illinorFocusUrl && illinorFocusUrl()");
 }
 
+/// Input-method events: text being composed (shown underlined in the page)
+/// and the final committed text. This is how Hindi, Chinese, Japanese,
+/// Korean and dead-key / press-and-hold accents are typed.
+pub fn ime(event: winit::event::Ime) {
+    use winit::event::Ime;
+    let Some(host) = host_for(FOCUSED.get()) else {
+        return;
+    };
+    // CEF's "no range" marker.
+    let none = Range {
+        from: u32::MAX,
+        to: u32::MAX,
+    };
+    match event {
+        Ime::Preedit(text, cursor) => {
+            if text.is_empty() {
+                host.ime_cancel_composition();
+                return;
+            }
+            // winit reports the caret in UTF-8 bytes; CEF wants UTF-16 units.
+            let utf16 = |byte: usize| {
+                let mut b = byte.min(text.len());
+                while !text.is_char_boundary(b) {
+                    b -= 1;
+                }
+                text[..b].encode_utf16().count() as u32
+            };
+            let len = text.encode_utf16().count() as u32;
+            let selection = match cursor {
+                Some((a, b)) => Range {
+                    from: utf16(a),
+                    to: utf16(b),
+                },
+                None => Range { from: len, to: len },
+            };
+            let underline = CompositionUnderline {
+                range: Range { from: 0, to: len },
+                color: 0xFF00_0000,
+                ..Default::default()
+            };
+            host.ime_set_composition(
+                Some(&CefString::from(text.as_str())),
+                Some(&[underline]),
+                Some(&none),
+                Some(&selection),
+            );
+        }
+        Ime::Commit(text) => {
+            host.ime_commit_text(Some(&CefString::from(text.as_str())), Some(&none), 0);
+        }
+        Ime::Disabled => host.ime_finish_composing_text(0),
+        Ime::Enabled => {}
+    }
+}
+
 /// Entry point for real winit key events.
 pub fn keyboard(event: &winit::event::KeyEvent) {
     key_input(
@@ -565,6 +637,15 @@ pub fn key_input(
     let mut mods = modifier_flags();
 
     if state == ElementState::Pressed && !repeat && handle_shortcut(mods, logical) {
+        return;
+    }
+
+    // Escape leaves fullscreen video, as in every browser. (The key never
+    // reaches the page: sites cannot trap the user in fullscreen.)
+    if crate::ui::is_page_fullscreen() && matches!(logical, Key::Named(NamedKey::Escape)) {
+        if state == ElementState::Pressed {
+            crate::tabs_osr::exit_fullscreen_active();
+        }
         return;
     }
 

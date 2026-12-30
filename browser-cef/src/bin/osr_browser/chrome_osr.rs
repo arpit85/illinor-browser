@@ -91,6 +91,26 @@ wrap_client! {
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
             Some(ChromeOsrContextMenuHandler::new())
         }
+        fn display_handler(&self) -> Option<DisplayHandler> {
+            Some(ChromeOsrDisplayHandler::new())
+        }
+    }
+}
+
+wrap_display_handler! {
+    struct ChromeOsrDisplayHandler;
+
+    impl DisplayHandler {
+        fn on_cursor_change(
+            &self,
+            _browser: Option<&mut Browser>,
+            _cursor: *mut u8,
+            type_: CursorType,
+            _custom_cursor_info: Option<&CursorInfo>,
+        ) -> ::std::os::raw::c_int {
+            crate::ui::set_cursor(type_);
+            1
+        }
     }
 }
 
@@ -130,9 +150,11 @@ wrap_request_handler! {
                 return 0;
             };
             let url_str: String = CefString::from(&request.url()).to_string();
-            // Only intercept our command scheme; let the toolbar page load.
             if !url_str.starts_with("illinor-cmd://") {
-                return 0;
+                // The toolbar may only ever show its own page. Anything else
+                // (a dropped link, a stray script navigation) is refused so
+                // web content can never load inside the browser's own UI.
+                return (url_str != toolbar_url()) as i32;
             }
             // Run the command from the main loop, not from inside this
             // navigation callback: commands create and destroy browsers.
@@ -170,11 +192,15 @@ fn handle_command(cmd: &str) {
     };
     let mut arg_url: Option<String> = None;
     let mut arg_id: Option<u64> = None;
+    let mut arg_fwd = true;
+    let mut arg_next = false;
     for pair in query.split('&').filter(|s| !s.is_empty()) {
         if let Some((k, v)) = pair.split_once('=') {
             match k {
                 "url" => arg_url = Some(percent_decode(v)),
                 "id" => arg_id = v.parse().ok(),
+                "fwd" => arg_fwd = v != "0",
+                "next" => arg_next = v == "1",
                 _ => {}
             }
         }
@@ -204,6 +230,15 @@ fn handle_command(cmd: &str) {
                 crate::tabs_osr::activate(id);
             }
         }
+        "find" => crate::tabs_osr::find_active(
+            arg_url.as_deref().unwrap_or(""),
+            arg_fwd,
+            arg_next,
+        ),
+        "zoomin" => crate::tabs_osr::zoom_active(Some(1.0)),
+        "zoomout" => crate::tabs_osr::zoom_active(Some(-1.0)),
+        "zoomreset" => crate::tabs_osr::zoom_active(None),
+        "findstop" => crate::tabs_osr::stop_find_active(),
         "focuscontent" => crate::input::focus_slot(crate::input::SLOT_CONTENT),
         "toggle_tor" => toast("info", "tor", "wired in the Tor increment"),
         other => eprintln!("[illinor-chrome] unknown command: {other}"),
@@ -252,6 +287,11 @@ pub const CHROME_HTML: &str = r#"<!doctype html>
   .tab .x{opacity:.55;font-weight:bold;padding:0 4px;border-radius:4px;cursor:pointer;}
   .tab .x:hover{opacity:1;color:#f38ba8;background:#1e1e2e;}
   .tab.active{background:#585b70;}
+  #find{position:fixed;right:12px;bottom:5px;display:none;align-items:center;gap:6px;background:#11111b;border:1px solid #89b4fa;border-radius:8px;padding:3px 6px;z-index:5;}
+  #find.on{display:flex;}
+  #q{width:200px;border:0;outline:0;background:transparent;color:#eee;font-size:13px;user-select:text;}
+  #fc{font-size:12px;color:#a6adc8;min-width:44px;text-align:right;}
+  #find button{padding:2px 8px;font-size:13px;}
   #toast{position:fixed;top:8px;right:12px;pointer-events:none;background:#f9e2af;color:#111;padding:8px 14px;border-radius:8px;font-size:13px;display:none;max-width:70%;z-index:10;}
 </style></head><body>
 <div id="bar">
@@ -265,6 +305,7 @@ pub const CHROME_HTML: &str = r#"<!doctype html>
   <button onclick="cmd('toggle_tor')">Tor</button>
 </div>
 <div id="tabs"></div>
+<div id="find"><input id="q" placeholder="Find in page" spellcheck="false" autocomplete="off" /><span id="fc"></span><button id="fp" title="Previous">&#8249;</button><button id="fn" title="Next">&#8250;</button><button id="fx" title="Close">&#215;</button></div>
 <div id="toast"></div>
 <script>
 var S={tabs:[],activeId:0,activeUrl:''};
@@ -338,6 +379,21 @@ window.illinorRenderState=function(state){
   }
   renderTabs(state.tabs||[]);
 };
+// Find in page.
+var findBox=document.getElementById('find'), q=document.getElementById('q'), fc=document.getElementById('fc');
+function findCmd(fwd,next){ cmd('find?url='+encodeURIComponent(q.value)+'&fwd='+(fwd?1:0)+'&next='+(next?1:0)); }
+function findClose(){ findBox.className=''; fc.textContent=''; cmd('findstop'); }
+window.illinorShowFind=function(){ findBox.className='on'; q.focus(); q.select(); if(q.value) findCmd(true,false); };
+window.illinorFindResult=function(n,total){ fc.textContent=q.value?(total?(n?(n+' / '+total):(total+' found')):'0 / 0'):''; };
+q.addEventListener('input',function(){ findCmd(true,false); });
+q.addEventListener('keydown',function(e){
+  if(e.key==='Enter'){ e.preventDefault(); findCmd(!e.shiftKey,true); }
+  else if(e.key==='Escape'){ e.preventDefault(); findClose(); }
+});
+document.getElementById('fp').onclick=function(){ findCmd(false,true); };
+document.getElementById('fn').onclick=function(){ findCmd(true,true); };
+document.getElementById('fx').onclick=findClose;
+
 window.illinorToast=function(p){
   var el=document.getElementById('toast');
   if(typeof p==='string'){ try{ p=JSON.parse(p); }catch(e){ p={from:p}; } }
@@ -349,10 +405,36 @@ window.illinorToast=function(p){
 </script>
 </body></html>"#;
 
-/// Percent-encode `html` into a `data:text/html` URL (safe for all bytes).
+/// The toolbar page's URL (computed once).
+fn toolbar_url() -> &'static str {
+    static URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    URL.get_or_init(|| html_data_url(CHROME_HTML))
+}
+
 pub fn chrome_html_data_url() -> String {
+    toolbar_url().to_string()
+}
+
+/// Escape text for inclusion in HTML.
+pub fn html_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Percent-encode `html` into a `data:text/html` URL (safe for all bytes).
+pub fn html_data_url(html: &str) -> String {
     let mut out = String::from("data:text/html;charset=utf-8,");
-    for b in CHROME_HTML.bytes() {
+    for b in html.bytes() {
         match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
                 out.push(b as char)

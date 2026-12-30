@@ -1,12 +1,23 @@
+#[path = "../../blocklist.rs"]
+#[allow(dead_code)]
+mod blocklist;
 mod chrome_osr;
+mod dialogs;
+#[path = "../../guard.rs"]
+#[allow(dead_code)]
+mod guard;
 mod input;
 #[cfg(target_os = "macos")]
 mod mac_app;
+mod shield;
+mod ui;
 mod tabs_osr;
+#[path = "../../tracker.rs"]
+#[allow(dead_code)]
+mod tracker;
 mod webrender;
 
-/// Height (logical px) of the chrome toolbar strip at the top of the window.
-const CHROME_HEIGHT: f32 = 96.0;
+use ui::TOOLBAR_HEIGHT;
 
 use cef::{args::Args, *};
 use std::{cell::RefCell, process::ExitCode, sync::Arc, time::Duration};
@@ -216,15 +227,28 @@ impl State {
             self.queue.present(surface_texture);
             return;
         }
-        let chrome_h = ((CHROME_HEIGHT * self.window.scale_factor() as f32) as u32)
-            .min(h.saturating_sub(1))
-            .max(1);
-        if h <= chrome_h {
-            self.queue.present(surface_texture);
-            return;
-        }
-        let content = tabs_osr::content_texture(tabs_osr::active_id());
+        let scale = self.window.scale_factor() as f32;
+        // Zero while a page is fullscreen (the toolbar is hidden).
+        let chrome_h = ((ui::chrome_height() * scale) as u32).min(h.saturating_sub(1));
+        let active = tabs_osr::active_id();
+        let content = tabs_osr::content_texture(active);
         let chrome = TEXTURE_CHROME.with_borrow(|t| t.clone());
+        // Open popup widgets (`<select>` lists) for the page and the toolbar,
+        // as window-space physical rects clamped to the surface.
+        let popup_rect = |layer: Option<((i32, i32, i32, i32), wgpu::BindGroup)>, top: u32| {
+            let ((x, y, pw, ph), bind_group) = layer?;
+            let x0 = (x as f32 * scale).max(0.0).min(w as f32);
+            let y0 = (top as f32 + y as f32 * scale).max(0.0).min(h as f32);
+            let x1 = ((x + pw) as f32 * scale).max(0.0).min(w as f32);
+            let y1 = (top as f32 + (y + ph) as f32 * scale).max(0.0).min(h as f32);
+            (x1 - x0 >= 1.0 && y1 - y0 >= 1.0).then_some(((x0, y0, x1 - x0, y1 - y0), bind_group))
+        };
+        let content_popup = popup_rect(webrender::popup_layer(0, active), chrome_h);
+        let chrome_popup = if chrome_h > 0 {
+            popup_rect(webrender::popup_layer(1, 0), 0)
+        } else {
+            None
+        };
         {
             let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Cef Render Pass"),
@@ -256,9 +280,21 @@ impl State {
                 render_pass.draw(0..self.quad.vertex_count, 0..1);
             }
             // Chrome region: top strip.
-            if let Some(bind_group) = chrome.as_ref() {
+            if let Some(bind_group) = chrome.as_ref().filter(|_| chrome_h > 0) {
                 render_pass.set_viewport(0.0, 0.0, w as f32, chrome_h as f32, 0.0, 1.0);
                 render_pass.set_scissor_rect(0, 0, w, chrome_h);
+                render_pass.set_bind_group(0, bind_group, &[]);
+                render_pass.draw(0..self.quad.vertex_count, 0..1);
+            }
+            // Popup widgets, over everything else.
+            for ((x, y, pw, ph), bind_group) in content_popup.iter().chain(chrome_popup.iter()) {
+                render_pass.set_viewport(*x, *y, *pw, *ph, 0.0, 1.0);
+                render_pass.set_scissor_rect(
+                    *x as u32,
+                    *y as u32,
+                    (*pw as u32).min(w - *x as u32).max(1),
+                    (*ph as u32).min(h - *y as u32).max(1),
+                );
                 render_pass.set_bind_group(0, bind_group, &[]);
                 render_pass.draw(0..self.quad.vertex_count, 0..1);
             }
@@ -300,6 +336,40 @@ impl App {
         }
     }
 
+    /// Recompute everything that depends on the window size, the display
+    /// scale or the toolbar height, and tell both browsers.
+    fn relayout(&mut self) {
+        let Some(state) = self.state.as_ref() else {
+            return;
+        };
+        let scale = state.window.scale_factor();
+        let logical = state.size.to_logical::<f32>(scale);
+        let top = ui::chrome_height();
+        tabs_osr::resize_all(winit::dpi::LogicalSize::new(
+            logical.width,
+            (logical.height - top).max(0.0),
+        ));
+        // The toolbar keeps its size even while hidden (fullscreen video).
+        *self.chrome_size.borrow_mut() =
+            winit::dpi::LogicalSize::new(logical.width, TOOLBAR_HEIGHT);
+        if let Some(host) = self.chrome.as_ref().and_then(|b| b.host()) {
+            host.was_resized();
+        }
+        input::set_layout((top * scale as f32) as u32, scale);
+        self.update_window_origin();
+        webrender::mark_dirty();
+    }
+
+    /// The window moved to a display with a different pixel density.
+    fn rescale(&mut self, scale: f64) {
+        ui::set_scale(scale as f32);
+        tabs_osr::with_all_hosts(|host| host.notify_screen_info_changed());
+        if let Some(host) = self.chrome.as_ref().and_then(|b| b.host()) {
+            host.notify_screen_info_changed();
+        }
+        self.relayout();
+    }
+
     /// Tell the render handlers where the window sits on screen.
     fn update_window_origin(&self) {
         let Some(state) = self.state.as_ref() else {
@@ -327,6 +397,11 @@ impl ApplicationHandler for App {
                 )
                 .unwrap(),
         );
+
+        ui::set_window(window.clone());
+        // Let the OS input methods (Hindi, Chinese, Japanese, accents, …)
+        // compose text for us; see `WindowEvent::Ime`.
+        window.set_ime_allowed(true);
 
         let state = pollster::block_on(State::new(window.clone()));
         self.state = Some(state);
@@ -363,7 +438,7 @@ impl ApplicationHandler for App {
         );
         tabs_osr::set_content_size(winit::dpi::LogicalSize::new(
             win_logical.width,
-            (win_logical.height - CHROME_HEIGHT).max(0.0),
+            (win_logical.height - TOOLBAR_HEIGHT).max(0.0),
         ));
         tabs_osr::create_home_tab();
 
@@ -372,7 +447,7 @@ impl ApplicationHandler for App {
             self.state.as_ref().unwrap().device.clone(),
             self.state.as_ref().unwrap().queue.clone(),
             device_scale_factor as _,
-            winit::dpi::LogicalSize::new(win_logical.width, CHROME_HEIGHT),
+            winit::dpi::LogicalSize::new(win_logical.width, TOOLBAR_HEIGHT),
             1,
             0,
         );
@@ -406,7 +481,7 @@ impl ApplicationHandler for App {
         input::focus_slot(input::SLOT_CONTENT);
 
         input::set_layout(
-            (CHROME_HEIGHT * device_scale_factor as f32) as u32,
+            (TOOLBAR_HEIGHT * device_scale_factor as f32) as u32,
             device_scale_factor as f64,
         );
 
@@ -448,23 +523,13 @@ impl ApplicationHandler for App {
             }
             WindowEvent::Resized(size) => {
                 state.resize(size);
-                let scale = state.get_window().scale_factor();
-                let logical = size.to_logical(scale);
-                tabs_osr::resize_all(winit::dpi::LogicalSize::new(
-                    logical.width,
-                    (logical.height - CHROME_HEIGHT).max(0.0),
-                ));
-                *self.chrome_size.borrow_mut() =
-                    winit::dpi::LogicalSize::new(logical.width, CHROME_HEIGHT);
-                if let Some(host) = self.chrome.as_mut().and_then(|b| b.host()) {
-                    host.was_resized();
-                }
-                input::set_layout(
-                    (CHROME_HEIGHT * scale as f32) as u32,
-                    scale as f64,
-                );
-                self.update_window_origin();
-                webrender::mark_dirty();
+                self.relayout();
+            }
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                self.rescale(scale_factor);
+            }
+            WindowEvent::Ime(ime) => {
+                input::ime(ime);
             }
             WindowEvent::Moved(_) => {
                 self.update_window_origin();
@@ -519,6 +584,9 @@ impl ApplicationHandler for App {
     fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
         do_message_loop_work();
         tabs_osr::run_deferred();
+        if ui::take_layout_dirty() {
+            self.relayout(); // a page entered or left fullscreen
+        }
         self.redraw_if_dirty();
     }
 }
@@ -614,6 +682,9 @@ fn main() -> std::process::ExitCode {
         1
     );
 
+    // Load the HTTPS / phishing / tracker policy before any tab exists.
+    shield::init();
+
     let mut event_loop = EventLoop::new().unwrap();
 
     // Sleep in the OS event queue: wake immediately for input, otherwise
@@ -647,6 +718,11 @@ fn main() -> std::process::ExitCode {
         do_message_loop_work();
         std::thread::sleep(Duration::from_millis(5));
     }
+    eprintln!(
+        "[illinor-shield] tracker requests blocked this session: {}",
+        shield::trackers_blocked()
+    );
+    ui::clear_window();
     drop(app);
     cef::shutdown();
     let _ = std::fs::remove_dir_all(&cache_path);

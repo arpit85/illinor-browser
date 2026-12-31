@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-14, windows-latest, ubuntu-24.04]
+        os: [macos-26, windows-latest, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -31,14 +31,36 @@ jobs:
         working-directory: src-tauri
         run: cargo check
 
+  # The off-screen CEF browser. macOS only: that is the platform it targets.
+  # The cef crate downloads the matching Chromium build while compiling.
+  check-cef:
+    name: browser-cef (macos-26)
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: browser-cef
+
+      - name: cargo check
+        working-directory: browser-cef
+        run: cargo check --locked --bin osr_browser --bin illinor_browser_cef_helper
+
   audit:
-    name: cargo audit
+    name: cargo audit (${{ matrix.dir }})
+    strategy:
+      fail-fast: false
+      matrix:
+        dir: [src-tauri, browser-cef]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: taiki-e/install-action@cargo-audit
       - name: cargo audit
-        working-directory: src-tauri
+        working-directory: ${{ matrix.dir }}
         run: cargo audit
 
   frontend-sanity:

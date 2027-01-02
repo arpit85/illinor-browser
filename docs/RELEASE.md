@@ -5,7 +5,8 @@ This document describes how to produce hardened, distributable builds.
 ## Pre-flight checklist
 
 1. Bump the version in **both** `src-tauri/Cargo.toml` and
-   `src-tauri/tauri.conf.json` (keep them in sync).
+   `src-tauri/tauri.conf.json` (keep them in sync), and in
+   `browser-cef/Cargo.toml` for the Chromium-based browser.
 2. CI is green: `cargo check` on macOS/Windows/Linux and `cargo audit`
    (see `.github/workflows/ci.yml`).
 3. Run `cargo audit` locally: `cargo install cargo-audit && cargo audit`.
@@ -54,6 +55,29 @@ Notes:
 - The entitlements file is intentionally minimal; add entitlements only if
   notarization rejects something concrete.
 
+## macOS: the Chromium-based browser (`browser-cef`)
+
+Ships separately from the Tauri app as **Illinor Browser CEF**
+(`com.illinor.browser.cef`), so both can be installed side by side. Its
+version comes from `browser-cef/Cargo.toml`.
+
+```bash
+cd browser-cef
+./bundle.sh      # optimised build
+./package.sh     # target/dist/Illinor-Browser-CEF_<version>_aarch64.dmg
+```
+
+- `package.sh` signs with `APPLE_SIGNING_IDENTITY`, and notarizes when
+  `APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID` are also set. Without an
+  identity the image is only ad-hoc signed: it runs locally, but Gatekeeper
+  blocks it for anyone who downloads it.
+- Only the GPU, renderer and plugin helpers may run JIT code
+  (`packaging/helper-jit.entitlements`). The app itself may only ask for the
+  camera and microphone (`packaging/app.entitlements`).
+- **Chromium's process sandbox is still disabled** (`browser-cef/Cargo.toml`).
+  Treat these builds as previews until it is enabled.
+- There is no auto-update; `latest.json` covers the Tauri app only.
+
 ## Windows
 
 Prerequisites: Windows 10/11 with WebView2 Runtime (present by default on
@@ -86,7 +110,9 @@ cd src-tauri && cargo tauri build   # produces .deb / .AppImage
 
 `.github/workflows/build.yml` builds all three platforms (tag pushes `v*`
 or manual dispatch), signs artifacts, and on tags publishes a GitHub
-Release with the installers plus `latest.json` for the updater.
+Release with the installers plus `latest.json` for the updater. Its
+`build-cef` job adds the `browser-cef` disk image for Apple silicon Macs. If
+any build fails, nothing is published.
 
 ### Required secrets (repo → Settings → Secrets and variables → Actions)
 
@@ -94,6 +120,8 @@ Release with the installers plus `latest.json` for the updater.
 |---|---|
 | `TAURI_SIGNING_PRIVATE_KEY` | minisign key for updater signatures (already set from `~/.tauri/illinor.key`) |
 | `APPLE_SIGNING_IDENTITY` | e.g. `Developer ID Application: Name (TEAMID)` — macOS signing |
+| `APPLE_CERTIFICATE` | Developer ID certificate and key as a base64-encoded `.p12` — `browser-cef` signing |
+| `APPLE_CERTIFICATE_PASSWORD` | Password of that `.p12` |
 | `APPLE_ID` | Apple ID email — notarization |
 | `APPLE_PASSWORD` | App-specific password — notarization |
 | `APPLE_TEAM_ID` | 10-char team ID — notarization |
